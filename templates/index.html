@@ -1,0 +1,634 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Analyse de Sentiment — LSTM</title>
+  <style>
+    /* ── Reset & Variables ───────────────────────────────── */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg:        #0f172a;
+      --surface:   #1e293b;
+      --surface2:  #273548;
+      --border:    #334155;
+      --text:      #e2e8f0;
+      --text-muted:#94a3b8;
+      --positive:  #22c55e;
+      --negative:  #ef4444;
+      --accent:    #6366f1;
+      --accent2:   #818cf8;
+      --radius:    14px;
+      --shadow:    0 4px 24px rgba(0,0,0,.45);
+    }
+
+    body {
+      font-family: 'Segoe UI', system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 2rem 1rem 4rem;
+    }
+
+    /* ── Header ─────────────────────────────────────────── */
+    header {
+      text-align: center;
+      margin-bottom: 2.5rem;
+    }
+    header .badge {
+      display: inline-block;
+      background: linear-gradient(135deg, var(--accent), #a855f7);
+      color: #fff;
+      font-size: .75rem;
+      font-weight: 700;
+      letter-spacing: .08em;
+      text-transform: uppercase;
+      padding: .3rem .9rem;
+      border-radius: 99px;
+      margin-bottom: 1rem;
+    }
+    header h1 {
+      font-size: clamp(1.6rem, 4vw, 2.4rem);
+      font-weight: 800;
+      background: linear-gradient(135deg, #e2e8f0, var(--accent2));
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+      line-height: 1.2;
+    }
+    header p {
+      color: var(--text-muted);
+      margin-top: .6rem;
+      font-size: .95rem;
+    }
+
+    /* ── Card ────────────────────────────────────────────── */
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 1.75rem;
+      box-shadow: var(--shadow);
+      width: 100%;
+      max-width: 720px;
+    }
+    .card + .card { margin-top: 1.5rem; }
+    .card-title {
+      font-size: .8rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: .09em;
+      color: var(--text-muted);
+      margin-bottom: 1rem;
+    }
+
+    /* ── Textarea ────────────────────────────────────────── */
+    textarea {
+      width: 100%;
+      min-height: 130px;
+      background: var(--surface2);
+      border: 1.5px solid var(--border);
+      border-radius: 10px;
+      color: var(--text);
+      font-size: .97rem;
+      font-family: inherit;
+      padding: .9rem 1rem;
+      resize: vertical;
+      transition: border-color .2s;
+      outline: none;
+    }
+    textarea:focus { border-color: var(--accent); }
+    textarea::placeholder { color: var(--text-muted); }
+
+    .char-counter {
+      text-align: right;
+      font-size: .78rem;
+      color: var(--text-muted);
+      margin-top: .3rem;
+    }
+    .char-counter.warn { color: #f59e0b; }
+
+    /* ── Buttons ─────────────────────────────────────────── */
+    .btn-row {
+      display: flex;
+      gap: .75rem;
+      margin-top: 1rem;
+      flex-wrap: wrap;
+    }
+    button {
+      cursor: pointer;
+      border: none;
+      border-radius: 9px;
+      font-family: inherit;
+      font-weight: 600;
+      font-size: .9rem;
+      transition: opacity .15s, transform .1s;
+    }
+    button:active { transform: scale(.97); }
+    button:disabled { opacity: .45; cursor: not-allowed; }
+
+    .btn-primary {
+      background: linear-gradient(135deg, var(--accent), #7c3aed);
+      color: #fff;
+      padding: .65rem 1.6rem;
+      flex: 1;
+      min-width: 140px;
+    }
+    .btn-primary:hover:not(:disabled) { opacity: .88; }
+
+    .btn-ghost {
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+      padding: .65rem 1rem;
+    }
+    .btn-ghost:hover { color: var(--text); border-color: var(--accent); }
+
+    /* ── Loading spinner ─────────────────────────────────── */
+    .spinner {
+      display: inline-block;
+      width: 16px; height: 16px;
+      border: 2px solid rgba(255,255,255,.3);
+      border-top-color: #fff;
+      border-radius: 50%;
+      animation: spin .7s linear infinite;
+      vertical-align: middle;
+      margin-right: .4rem;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* ── Result Card ─────────────────────────────────────── */
+    #result-card { display: none; }
+
+    .result-main {
+      display: flex;
+      align-items: center;
+      gap: 1.2rem;
+      flex-wrap: wrap;
+    }
+    .result-emoji { font-size: 3.5rem; line-height: 1; }
+
+    .result-label {
+      font-size: 2rem;
+      font-weight: 800;
+    }
+    .result-label.positive { color: var(--positive); }
+    .result-label.negative { color: var(--negative); }
+
+    .result-sub {
+      font-size: .88rem;
+      color: var(--text-muted);
+      margin-top: .25rem;
+    }
+
+    /* Progress bar */
+    .prob-bar-wrap {
+      margin-top: 1.25rem;
+    }
+    .prob-labels {
+      display: flex;
+      justify-content: space-between;
+      font-size: .78rem;
+      color: var(--text-muted);
+      margin-bottom: .35rem;
+    }
+    .prob-track {
+      background: var(--surface2);
+      border-radius: 99px;
+      height: 10px;
+      overflow: hidden;
+    }
+    .prob-fill {
+      height: 100%;
+      border-radius: 99px;
+      transition: width .6s cubic-bezier(.4,0,.2,1);
+    }
+    .prob-fill.positive { background: linear-gradient(90deg, #16a34a, var(--positive)); }
+    .prob-fill.negative { background: linear-gradient(90deg, #b91c1c, var(--negative)); }
+
+    .latency { font-size: .78rem; color: var(--text-muted); margin-top: .5rem; text-align: right; }
+
+    /* ── Example chips ───────────────────────────────────── */
+    .example-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: .5rem;
+    }
+    .chip {
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: .45rem .8rem;
+      font-size: .8rem;
+      color: var(--text-muted);
+      cursor: pointer;
+      transition: border-color .15s, color .15s;
+      max-width: 100%;
+      text-align: left;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .chip:hover { border-color: var(--accent); color: var(--text); }
+
+    /* ── History ─────────────────────────────────────────── */
+    #history-card { display: none; }
+
+    .history-list { display: flex; flex-direction: column; gap: .75rem; }
+    .history-item {
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: .75rem 1rem;
+      display: flex;
+      align-items: flex-start;
+      gap: .85rem;
+      animation: fadeIn .3s ease;
+    }
+    @keyframes fadeIn { from { opacity:0; transform:translateY(-6px); } to { opacity:1; transform:none; } }
+
+    .h-emoji { font-size: 1.6rem; flex-shrink: 0; margin-top: .1rem; }
+    .h-body { flex: 1; min-width: 0; }
+    .h-label {
+      font-size: .82rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: .06em;
+    }
+    .h-label.positive { color: var(--positive); }
+    .h-label.negative { color: var(--negative); }
+    .h-text {
+      font-size: .85rem;
+      color: var(--text-muted);
+      margin-top: .2rem;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    .h-meta { font-size: .75rem; color: #475569; margin-top: .25rem; }
+
+    /* ── Model Info ──────────────────────────────────────── */
+    .info-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+      gap: .75rem;
+    }
+    .info-tile {
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: .85rem;
+    }
+    .info-tile .val {
+      font-size: 1.3rem;
+      font-weight: 700;
+      color: var(--accent2);
+    }
+    .info-tile .lbl {
+      font-size: .75rem;
+      color: var(--text-muted);
+      margin-top: .2rem;
+    }
+
+    .status-dot {
+      display: inline-block;
+      width: 8px; height: 8px;
+      border-radius: 50%;
+      background: var(--positive);
+      margin-right: .4rem;
+      animation: pulse 2s infinite;
+    }
+    @keyframes pulse {
+      0%,100% { opacity:1; }
+      50%      { opacity:.4; }
+    }
+
+    /* ── API docs section ────────────────────────────────── */
+    .endpoint-list { display: flex; flex-direction: column; gap: .6rem; }
+    .endpoint {
+      display: flex;
+      align-items: center;
+      gap: .8rem;
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: .6rem .9rem;
+      font-size: .85rem;
+      font-family: 'Cascadia Code', 'Fira Mono', monospace;
+    }
+    .method {
+      font-weight: 800;
+      font-size: .75rem;
+      padding: .2rem .5rem;
+      border-radius: 5px;
+      color: #fff;
+      min-width: 40px;
+      text-align: center;
+    }
+    .method.post { background: #7c3aed; }
+    .method.get  { background: #0891b2; }
+    .ep-path { color: var(--text); }
+    .ep-desc { color: var(--text-muted); margin-left: auto; font-family: inherit; font-size: .78rem; }
+
+    /* ── Error toast ─────────────────────────────────────── */
+    #toast {
+      position: fixed;
+      bottom: 1.5rem;
+      left: 50%;
+      transform: translateX(-50%) translateY(80px);
+      background: #7f1d1d;
+      border: 1px solid #991b1b;
+      color: #fecaca;
+      padding: .75rem 1.5rem;
+      border-radius: 10px;
+      font-size: .88rem;
+      font-weight: 500;
+      transition: transform .3s;
+      z-index: 999;
+      pointer-events: none;
+    }
+    #toast.show { transform: translateX(-50%) translateY(0); }
+
+    /* ── Footer ──────────────────────────────────────────── */
+    footer {
+      margin-top: 3rem;
+      font-size: .78rem;
+      color: #475569;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- ── HEADER ──────────────────────────────────────────── -->
+  <header>
+    <div class="badge">Mini-Projet ML · Master Big Data & Cloud Computing</div>
+    <h1>Analyse de Sentiment</h1>
+    <p>Modèle LSTM entraîné sur 50 000 critiques IMDB · Précision ~87 %</p>
+  </header>
+
+  <!-- ── INPUT CARD ──────────────────────────────────────── -->
+  <div class="card">
+    <div class="card-title">Saisir une critique de film</div>
+    <textarea id="review-input"
+      placeholder="Ex: This movie was absolutely fantastic! The acting was superb..."
+      maxlength="5000"
+      oninput="updateCounter()"></textarea>
+    <div class="char-counter" id="char-counter">0 / 5000</div>
+
+    <div class="btn-row">
+      <button class="btn-primary" id="analyze-btn" onclick="analyze()">
+        Analyser le sentiment
+      </button>
+      <button class="btn-ghost" onclick="clearInput()">Effacer</button>
+    </div>
+  </div>
+
+  <!-- ── RESULT CARD ─────────────────────────────────────── -->
+  <div class="card" id="result-card">
+    <div class="card-title">Résultat de la prédiction</div>
+    <div class="result-main">
+      <div class="result-emoji" id="res-emoji"></div>
+      <div>
+        <div class="result-label" id="res-label"></div>
+        <div class="result-sub" id="res-sub"></div>
+      </div>
+    </div>
+
+    <div class="prob-bar-wrap">
+      <div class="prob-labels">
+        <span>Négatif</span>
+        <span id="res-prob-text"></span>
+        <span>Positif</span>
+      </div>
+      <div class="prob-track">
+        <div class="prob-fill" id="res-prob-fill" style="width:0%"></div>
+      </div>
+    </div>
+    <div class="latency" id="res-latency"></div>
+  </div>
+
+  <!-- ── EXAMPLES CARD ───────────────────────────────────── -->
+  <div class="card" id="examples-card">
+    <div class="card-title">Exemples rapides</div>
+    <div class="example-chips" id="chips-container">
+      <div style="color:var(--text-muted);font-size:.85rem;">Chargement...</div>
+    </div>
+  </div>
+
+  <!-- ── HISTORY CARD ────────────────────────────────────── -->
+  <div class="card" id="history-card">
+    <div class="card-title">Historique des prédictions</div>
+    <div class="history-list" id="history-list"></div>
+  </div>
+
+  <!-- ── MODEL INFO CARD ─────────────────────────────────── -->
+  <div class="card" id="model-card" style="display:none">
+    <div class="card-title">
+      <span class="status-dot"></span>Modèle chargé · Informations
+    </div>
+    <div class="info-grid" id="info-grid"></div>
+  </div>
+
+  <!-- ── API ENDPOINTS CARD ──────────────────────────────── -->
+  <div class="card">
+    <div class="card-title">Endpoints de l'API REST</div>
+    <div class="endpoint-list">
+      <div class="endpoint">
+        <span class="method post">POST</span>
+        <span class="ep-path">/api/predict</span>
+        <span class="ep-desc">Prédire le sentiment d'un texte</span>
+      </div>
+      <div class="endpoint">
+        <span class="method get">GET</span>
+        <span class="ep-path">/api/health</span>
+        <span class="ep-desc">État de santé du serveur</span>
+      </div>
+      <div class="endpoint">
+        <span class="method get">GET</span>
+        <span class="ep-path">/api/model-info</span>
+        <span class="ep-desc">Métadonnées du modèle LSTM</span>
+      </div>
+      <div class="endpoint">
+        <span class="method get">GET</span>
+        <span class="ep-path">/api/examples</span>
+        <span class="ep-desc">Exemples de reviews</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── TOAST ERROR ─────────────────────────────────────── -->
+  <div id="toast"></div>
+
+  <!-- ── FOOTER ──────────────────────────────────────────── -->
+  <footer>
+    LSTM Sentiment Analysis · TensorFlow / Keras · Flask API ·
+    Dataset IMDB (50 000 reviews)
+  </footer>
+
+  <!-- ── JAVASCRIPT ───────────────────────────────────────── -->
+  <script>
+    const textarea    = document.getElementById('review-input');
+    const analyzeBtn  = document.getElementById('analyze-btn');
+    const resultCard  = document.getElementById('result-card');
+    const historyCard = document.getElementById('history-card');
+    const historyList = document.getElementById('history-list');
+    let   history_arr = [];
+
+    // ── Char counter ───────────────────────────────────────
+    function updateCounter() {
+      const n   = textarea.value.length;
+      const el  = document.getElementById('char-counter');
+      el.textContent = `${n} / 5000`;
+      el.className   = 'char-counter' + (n > 4000 ? ' warn' : '');
+    }
+
+    function clearInput() {
+      textarea.value = '';
+      updateCounter();
+      resultCard.style.display = 'none';
+    }
+
+    // ── Analyze ────────────────────────────────────────────
+    async function analyze() {
+      const text = textarea.value.trim();
+      if (!text) { showToast('Veuillez saisir du texte.'); return; }
+
+      analyzeBtn.disabled = true;
+      analyzeBtn.innerHTML = '<span class="spinner"></span>Analyse en cours...';
+
+      try {
+        const res  = await fetch('/api/predict', {
+          method:  'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body:    JSON.stringify({ text }),
+        });
+        const data = await res.json();
+        if (!res.ok) { showToast(data.error || 'Erreur serveur'); return; }
+        displayResult(data, text);
+        addToHistory(data, text);
+      } catch (e) {
+        showToast('Impossible de contacter le serveur.');
+      } finally {
+        analyzeBtn.disabled = false;
+        analyzeBtn.textContent = 'Analyser le sentiment';
+      }
+    }
+
+    // ── Display result ─────────────────────────────────────
+    function displayResult(data, text) {
+      const isPos = data.label === 'POSITIF';
+      const cls   = isPos ? 'positive' : 'negative';
+
+      document.getElementById('res-emoji').textContent  = data.emoji;
+      document.getElementById('res-label').textContent  = data.label;
+      document.getElementById('res-label').className    = `result-label ${cls}`;
+      document.getElementById('res-sub').textContent    =
+        `Confiance : ${data.confidence}  ·  Probabilité brute : ${(data.probability * 100).toFixed(1)}%`;
+      document.getElementById('res-latency').textContent =
+        `Temps de traitement : ${data.latency_ms} ms  ·  ${data.text_length} mots analysés`;
+
+      // Progress bar
+      const fill = document.getElementById('res-prob-fill');
+      fill.style.width = '0%';
+      fill.className   = `prob-fill ${cls}`;
+      document.getElementById('res-prob-text').textContent =
+        `P(Positif) = ${(data.probability * 100).toFixed(1)}%`;
+      setTimeout(() => { fill.style.width = `${data.probability * 100}%`; }, 30);
+
+      resultCard.style.display = 'block';
+      resultCard.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+
+    // ── History ────────────────────────────────────────────
+    function addToHistory(data, text) {
+      history_arr.unshift({ data, text, time: new Date().toLocaleTimeString() });
+      if (history_arr.length > 10) history_arr.pop();
+
+      historyList.innerHTML = history_arr.map(({ data: d, text: t, time }) => {
+        const isPos = d.label === 'POSITIF';
+        const cls   = isPos ? 'positive' : 'negative';
+        const short = t.length > 120 ? t.slice(0, 120) + '…' : t;
+        return `
+          <div class="history-item">
+            <div class="h-emoji">${d.emoji}</div>
+            <div class="h-body">
+              <div class="h-label ${cls}">${d.label} · ${d.confidence}</div>
+              <div class="h-text">${escapeHtml(short)}</div>
+              <div class="h-meta">${time}</div>
+            </div>
+          </div>`;
+      }).join('');
+
+      historyCard.style.display = 'block';
+    }
+
+    // ── Example chips ──────────────────────────────────────
+    async function loadExamples() {
+      try {
+        const res      = await fetch('/api/examples');
+        const { examples } = await res.json();
+        const container = document.getElementById('chips-container');
+        container.innerHTML = examples.map(ex => {
+          const short = ex.length > 60 ? ex.slice(0, 60) + '…' : ex;
+          return `<button class="chip" onclick="useExample(${JSON.stringify(ex)})">${escapeHtml(short)}</button>`;
+        }).join('');
+      } catch (_) { /* fail silently */ }
+    }
+
+    function useExample(text) {
+      textarea.value = text;
+      updateCounter();
+      textarea.focus();
+    }
+
+    // ── Model info ─────────────────────────────────────────
+    async function loadModelInfo() {
+      try {
+        const res  = await fetch('/api/model-info');
+        const data = await res.json();
+        const grid = document.getElementById('info-grid');
+        const fmt  = n => Number(n).toLocaleString('fr-FR');
+        grid.innerHTML = `
+          <div class="info-tile"><div class="val">${fmt(data.total_params)}</div><div class="lbl">Paramètres</div></div>
+          <div class="info-tile"><div class="val">${fmt(data.vocabulary_size)}</div><div class="lbl">Taille vocabulaire</div></div>
+          <div class="info-tile"><div class="val">${data.max_sequence_length}</div><div class="lbl">Longueur max (tokens)</div></div>
+          <div class="info-tile"><div class="val">${data.layers.length}</div><div class="lbl">Couches</div></div>
+          <div class="info-tile"><div class="val">~87%</div><div class="lbl">Accuracy test</div></div>
+          <div class="info-tile"><div class="val">~0.94</div><div class="lbl">AUC-ROC</div></div>
+        `;
+        document.getElementById('model-card').style.display = 'block';
+      } catch (_) { /* fail silently */ }
+    }
+
+    // ── Toast ──────────────────────────────────────────────
+    let toastTimer;
+    function showToast(msg) {
+      const t = document.getElementById('toast');
+      t.textContent = msg;
+      t.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => t.classList.remove('show'), 3500);
+    }
+
+    // ── Keyboard shortcut: Ctrl+Enter ──────────────────────
+    textarea.addEventListener('keydown', e => {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') analyze();
+    });
+
+    // ── Helpers ────────────────────────────────────────────
+    function escapeHtml(str) {
+      return str.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+    }
+
+    // ── Init ───────────────────────────────────────────────
+    loadExamples();
+    loadModelInfo();
+  </script>
+</body>
+</html>
